@@ -28,9 +28,14 @@
 #include "mavros_msgs/srv/command_bool.hpp"
 #include "mavros_msgs/srv/set_mode.hpp"
 
+#include "geometry_msgs/msg/pose_stamped.hpp"
+#include "geographic_msgs/msg/geo_point_stamped.hpp"
+
 #include "roboligo_common/connector/ConnectorBase.hpp"
 
 #include "roboligo_common/connector/commanders/Service.hpp"
+#include "roboligo_common/connector/commanders/Input.hpp"
+#include "roboligo_common/connector/commanders/Output.hpp"
 
 #include "roboligo_common/types/RobotState.hpp"
 
@@ -166,6 +171,85 @@ public:
   void set_init_altitude(double init_altitude);
 
             /**
+            * @fn void set_has_gps(int value)
+            * @brief Sets whether the system has a GPS receiver. (SYS_HAS_GPS)
+            * @param value 1: GPS present, 0: no GPS (no GPS checks).
+            */
+  void set_has_gps(int value);
+
+            /**
+            * @fn void set_ekf2_gps_ctrl(int value)
+            * @brief Sets which GPS measurements the EKF2 fuses. (EKF2_GPS_CTRL)
+            * @param value Bitmask; 0 disables GPS fusion.
+            */
+  void set_ekf2_gps_ctrl(int value);
+
+            /**
+            * @fn void set_arm_without_gps(int value)
+            * @brief Sets whether the vehicle can be armed without a GPS position. (COM_ARM_WO_GPS)
+            * @param value 1: arming allowed without GPS.
+            */
+  void set_arm_without_gps(int value);
+
+            /**
+            * @fn void set_ekf2_ev_ctrl(int value)
+            * @brief Sets which external vision measurements the EKF2 fuses. (EKF2_EV_CTRL)
+            * @param value Bitmask; 11 = horizontal position + vertical position + yaw.
+            */
+  void set_ekf2_ev_ctrl(int value);
+
+            /**
+            * @fn void set_ekf2_height_ref(int value)
+            * @brief Sets the height reference of the EKF2. (EKF2_HGT_REF)
+            * @param value 0: barometer, 1: GPS, 2: range sensor, 3: vision.
+            */
+  void set_ekf2_height_ref(int value);
+
+            /**
+            * @fn void set_ekf2_mag_type(int value)
+            * @brief Sets how the EKF2 uses the magnetometer. (EKF2_MAG_TYPE)
+            * @param value 5: no magnetometer (yaw from external vision).
+            */
+  void set_ekf2_mag_type(int value);
+
+            /**
+            * @fn void set_ekf2_ev_delay(double value)
+            * @brief Sets the external vision delay relative to the IMU. (EKF2_EV_DELAY)
+            * @param value Delay in milliseconds.
+            */
+  void set_ekf2_ev_delay(double value);
+
+            /**
+            * @fn void set_ekf2_ev_noise_mode(int value)
+            * @brief Sets where the external vision noise comes from. (EKF2_EV_NOISE_MD)
+            * @param value 0: message covariance, 1: EKF2_EVP_NOISE/EKF2_EVA_NOISE parameters.
+            */
+  void set_ekf2_ev_noise_mode(int value);
+
+            /**
+            * @fn void set_sim_gps_used(int value)
+            * @brief Sets the satellites reported by the simulated GPS (Gazebo bridge, simulation only). (SIM_GPS_USED)
+            * @param value Below 4 the simulated GPS reports no fix.
+            */
+  void set_sim_gps_used(int value);
+
+            /**
+            * @fn void set_no_gps_params()
+            * @brief Configures the autopilot to fly without GPS, aided by external vision only.
+            */
+  void set_no_gps_params(void);
+
+            /**
+            * @fn void send_gp_origin()
+            * @brief Sends the global origin of the EKF2 (SET_GPS_GLOBAL_ORIGIN through MAVROS).
+            *
+            * Without GPS the EKF2 has no global origin, so PX4 neither sets home nor allows the
+            * takeoff. It is sent once external vision is received, and again every second until
+            * the autopilot reports it (gp_origin): every new origin resets the EKF2 frame.
+            */
+  void send_gp_origin(void);
+
+            /**
             * @var disarming_interface
             * @brief Roboligo service interface for disarming operations.
             */
@@ -207,6 +291,24 @@ public:
             */
   std::shared_ptr<roboligo::Service> standingby_interface;
 
+            /**
+            * @var gp_origin_interface
+            * @brief Roboligo output (topic) for setting the global origin of the EKF2.
+            */
+  std::shared_ptr<roboligo::Output> gp_origin_interface;
+
+            /**
+            * @var gp_origin_status_interface
+            * @brief Roboligo input (topic) with the global origin reported by the autopilot.
+            */
+  std::shared_ptr<roboligo::Input> gp_origin_status_interface;
+
+            /**
+            * @var vision_pose_interface
+            * @brief Roboligo input (topic) with the external vision pose sent to the autopilot.
+            */
+  std::shared_ptr<roboligo::Input> vision_pose_interface;
+
   rclcpp::Client<mavros_msgs::srv::ParamSetV2>::SharedPtr params_change;           ///< ROS 2 service client for changing MAVROS parameters
 
   rclcpp::Client<mavros_msgs::srv::CommandBool>::SharedPtr arming;           ///< ROS 2 service client for arming the drone
@@ -221,6 +323,12 @@ public:
 
   rclcpp::Client<mavros_msgs::srv::SetMode>::SharedPtr standingby;           ///< ROS 2 service client for setting standby flight mode
 
+  rclcpp::Publisher<geographic_msgs::msg::GeoPointStamped>::SharedPtr gp_origin_pub;           ///< ROS 2 publisher of the global origin (MAVROS set_gp_origin)
+
+  rclcpp::Subscription<geographic_msgs::msg::GeoPointStamped>::SharedPtr gp_origin_sub;           ///< ROS 2 subscription to the global origin reported by the autopilot
+
+  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr vision_pose_sub;           ///< ROS 2 subscription to the external vision pose sent to the autopilot
+
   std::string takingoff_value;           ///< String identifier for takeoff flight mode
 
   std::string landing_value;           ///< String identifier for landing flight mode
@@ -232,6 +340,14 @@ public:
 protected:
   bool verbose_{false};             ///< Flag to enable verbose logging output. Default is false
   double init_alt_{0.5};            ///< Inital altitude for takeoff. Default value is 0.5 meters.
+  bool use_gps_{true};              ///< False: the autopilot flies without GPS, aided by external vision. Default is true.
+  double origin_latitude_{47.397742};   ///< Latitude of the global origin [deg] (no GPS).
+  double origin_longitude_{8.545594};   ///< Longitude of the global origin [deg] (no GPS).
+  double origin_altitude_{47.221};      ///< Altitude of the global origin [m, WGS84 ellipsoid] (no GPS).
+  bool vision_received_{false};     ///< True once an external vision pose has been received.
+  bool origin_set_{false};          ///< True once the autopilot reports the global origin sent.
+  int origin_attempts_{0};          ///< Number of times the global origin has been sent.
+  rclcpp::Time last_origin_time_;   ///< Time the global origin was last sent.
 
 };
 } // namespace roboligo

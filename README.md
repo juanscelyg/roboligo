@@ -84,6 +84,49 @@ roboligo_node:
 
 Sends commands to the autopilot using MAVLink through [MAVROS](https://github.com/mavlink/mavros). MAVROS must be running and connected to the flight controller before launching roboligo.
 
+Parameters (under the connector name in `connector_node`):
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `plugin` | string | — | `roboligo_connector_mavros/RoboligoConnectorMavros` |
+| `init_alt` | double | `0.5` | Takeoff altitude in meters above the current position |
+| `verbose` | bool | `false` | Enables verbose logging of the vehicle status |
+| `use_gps` | bool | `true` | With `false`, configures PX4 to fly without GPS, aided by external vision, and sets the EKF2 global origin |
+| `gp_origin.latitude` | double | `47.397742` | Latitude of the EKF2 global origin (only with `use_gps: false`) |
+| `gp_origin.longitude` | double | `8.545594` | Longitude of the EKF2 global origin (only with `use_gps: false`) |
+| `gp_origin.altitude` | double | `47.221` | Altitude of the EKF2 global origin, in meters above the WGS84 ellipsoid (only with `use_gps: false`). It should match the barometer altitude |
+
+```yaml
+connector_node:
+  ros__parameters:
+    use_sim_time: true
+    connector_types: [mavros]
+    mavros:
+      plugin: roboligo_connector_mavros/RoboligoConnectorMavros
+      init_alt: 0.75
+      use_gps: false
+      gp_origin:
+        latitude: 47.397742
+        longitude: 8.545594
+        altitude: 47.221
+```
+
+Interfaces used by the plugin (MAVROS in the `mavros/mavros` namespace):
+
+| Kind | Name | Type |
+|------|------|------|
+| Service | `/mavros/mavros/cmd/arming` | `mavros_msgs/CommandBool` |
+| Service | `/mavros/mavros/set_mode` | `mavros_msgs/SetMode` |
+| Service | `/mavros/mavros/param/set` | `mavros_msgs/ParamSetV2` |
+| Publish (only with `use_gps: false`) | `/mavros/mavros/global_position/set_gp_origin` | `geographic_msgs/GeoPointStamped` |
+| Subscribe (only with `use_gps: false`) | `/mavros/mavros/global_position/gp_origin` | `geographic_msgs/GeoPointStamped` |
+| Subscribe (only with `use_gps: false`) | `/mavros/mavros/vision_pose/pose` | `geometry_msgs/PoseStamped` |
+
+Flying without GPS (`use_gps: false`). The external vision pose is not produced by roboligo: another node (for example, a localizer) must publish it on `/mavros/mavros/vision_pose/pose`. Then the connector:
+
+1. Sets these PX4 parameters through `/mavros/mavros/param/set` when the connector is set up: `SYS_HAS_GPS 0`, `EKF2_GPS_CTRL 0`, `COM_ARM_WO_GPS 1`, `EKF2_EV_CTRL 11` (horizontal and vertical position and yaw from external vision), `EKF2_HGT_REF 3` (vision as height reference), `EKF2_MAG_TYPE 5` (no magnetometer), `EKF2_EV_DELAY 100` ms, `EKF2_EV_NOISE_MD 1` and, in simulation, `SIM_GPS_USED 0`. On a real flight controller `SIM_GPS_USED` does not exist and PX4 rejects it, with no other effect.
+2. When the first external vision pose is received, publishes `gp_origin` on `/mavros/mavros/global_position/set_gp_origin` every second until PX4 reports the same origin on `/mavros/mavros/global_position/gp_origin` (at most 10 attempts). Each new origin resets the EKF2, so it is only sent until it is confirmed. Without a global origin PX4 does not allow taking off.
+
 ### PX4 connector (`roboligo_connector_px4`)
 
 Talks directly to PX4 using its native uORB topics exposed over DDS (`/fmu/in/*` and `/fmu/out/*`), without MAVLink or MAVROS. The PX4 message definitions (`px4_msgs` v1.16.0) are downloaded automatically at build time, so the PX4 firmware should use a matching version.
