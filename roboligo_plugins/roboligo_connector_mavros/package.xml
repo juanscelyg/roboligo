@@ -17,6 +17,7 @@
   <depend>rclcpp_lifecycle</depend>
   <depend>roboligo</depend>
   <depend>mavros_msgs</depend>
+  <depend>geographic_msgs</depend>
 
 
   <export>

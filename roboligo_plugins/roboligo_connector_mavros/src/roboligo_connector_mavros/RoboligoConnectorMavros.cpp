@@ -12,6 +12,8 @@
 //  See the License for the specific language governing permissions and
 //  limitations under the License.
 
+#include <cmath>
+
 #include "roboligo_connector_mavros/RoboligoConnectorMavros.hpp"
 
 using namespace std::chrono_literals;
@@ -29,6 +31,16 @@ RoboligoConnectorMavros::on_initialize()
 
   node->get_parameter<bool>(plugin_name + ".verbose", verbose_);
   node->get_parameter<double>(plugin_name + ".init_alt", init_alt_);
+
+  node->declare_parameter<bool>(plugin_name + ".use_gps", use_gps_);
+  node->declare_parameter<double>(plugin_name + ".gp_origin.latitude", origin_latitude_);
+  node->declare_parameter<double>(plugin_name + ".gp_origin.longitude", origin_longitude_);
+  node->declare_parameter<double>(plugin_name + ".gp_origin.altitude", origin_altitude_);
+
+  node->get_parameter<bool>(plugin_name + ".use_gps", use_gps_);
+  node->get_parameter<double>(plugin_name + ".gp_origin.latitude", origin_latitude_);
+  node->get_parameter<double>(plugin_name + ".gp_origin.longitude", origin_longitude_);
+  node->get_parameter<double>(plugin_name + ".gp_origin.altitude", origin_altitude_);
 
         // Service
 
@@ -53,6 +65,17 @@ RoboligoConnectorMavros::on_initialize()
   params_interface = std::make_shared<roboligo::Service>("params",
             "/mavros/mavros/param/set");
 
+        // Topics
+
+  gp_origin_interface = std::make_shared<roboligo::Output>("gp_origin",
+            "/mavros/mavros/global_position/set_gp_origin");
+
+  gp_origin_status_interface = std::make_shared<roboligo::Input>("gp_origin_status",
+            "/mavros/mavros/global_position/gp_origin");
+
+  vision_pose_interface = std::make_shared<roboligo::Input>("vision_pose",
+            "/mavros/mavros/vision_pose/pose");
+
         //services
   arming = node->create_client<mavros_msgs::srv::CommandBool>(
             arming_interface->get_topic());
@@ -74,6 +97,41 @@ RoboligoConnectorMavros::on_initialize()
 
   params_change = node->create_client<mavros_msgs::srv::ParamSetV2>(
             params_interface->get_topic());
+
+        // Global origin (no GPS): sent once external vision reaches the autopilot
+  if (!use_gps_) {
+    gp_origin_pub = node->create_publisher<geographic_msgs::msg::GeoPointStamped>(
+              gp_origin_interface->get_topic(), 10);
+
+    vision_pose_sub = node->create_subscription<geometry_msgs::msg::PoseStamped>(
+              vision_pose_interface->get_topic(), rclcpp::QoS(10).best_effort(),
+              [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr) {
+                vision_pose_interface->set_available(true);
+                if (!vision_received_) {
+                  vision_received_ = true;
+                  RCLCPP_INFO_STREAM(get_node()->get_logger(),
+                      "External vision received on " << vision_pose_interface->get_topic());
+                }
+              });
+
+    gp_origin_sub = node->create_subscription<geographic_msgs::msg::GeoPointStamped>(
+              gp_origin_status_interface->get_topic(), rclcpp::QoS(10).best_effort(),
+              [this](geographic_msgs::msg::GeoPointStamped::ConstSharedPtr msg) {
+                gp_origin_status_interface->set_available(true);
+                if (origin_set_ || origin_attempts_ == 0) {
+                  return;
+                }
+                if (std::abs(msg->position.latitude - origin_latitude_) < 1e-6 &&
+                std::abs(msg->position.longitude - origin_longitude_) < 1e-6 &&
+                std::abs(msg->position.altitude - origin_altitude_) < 1.0)
+                {
+                  origin_set_ = true;
+                  RCLCPP_INFO(get_node()->get_logger(),
+                      "Global origin set (lat %.7f, lon %.7f, alt %.3f m)",
+                      msg->position.latitude, msg->position.longitude, msg->position.altitude);
+                }
+              });
+  }
 
 }
 
@@ -131,6 +189,9 @@ RoboligoConnectorMavros::on_set(RobotState & robot_state)
   set_time_disarm_preflight(60.0);
   set_data_loss_offboard_time(30.0);
   set_init_altitude(init_alt_);
+  if (!use_gps_) {
+    set_no_gps_params();
+  }
 
   RCLCPP_INFO(node->get_logger(), "Mavros Connector --> Finishing On set");
 }
@@ -139,6 +200,9 @@ void
 RoboligoConnectorMavros::on_update(RobotState & robot_state)
 {
   auto node = get_node();
+  if (!use_gps_ && vision_received_ && !origin_set_) {
+    send_gp_origin();
+  }
         // RCLCPP_INFO_STREAM(node->get_logger(), "Available: " << robot_state.is_available() <<
         //                                         "Available input: " << robot_state.input->is_available() <<
         //                                         "Position targe configured: " << robot_state.position_target->is_configured());
@@ -439,6 +503,268 @@ RoboligoConnectorMavros::set_init_altitude(double init_altitude)
         "service " << params_interface->get_topic() << " not available, waiting again...");
   }
   auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_has_gps(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "SYS_HAS_GPS will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "SYS_HAS_GPS";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_ekf2_gps_ctrl(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "EKF2_GPS_CTRL will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "EKF2_GPS_CTRL";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_arm_without_gps(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "COM_ARM_WO_GPS will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "COM_ARM_WO_GPS";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_ekf2_ev_ctrl(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "EKF2_EV_CTRL will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "EKF2_EV_CTRL";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_ekf2_height_ref(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "EKF2_HGT_REF will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "EKF2_HGT_REF";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_ekf2_mag_type(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "EKF2_MAG_TYPE will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "EKF2_MAG_TYPE";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_ekf2_ev_delay(double value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "EKF2_EV_DELAY will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "EKF2_EV_DELAY";
+  request->value.type = 3;
+  request->value.double_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_ekf2_ev_noise_mode(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "EKF2_EV_NOISE_MD will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "EKF2_EV_NOISE_MD";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_sim_gps_used(int value)
+{
+  auto node = get_node();
+  RCLCPP_INFO_STREAM(node->get_logger(), "SIM_GPS_USED will be changed to " << value << ".");
+  auto request = std::make_shared<mavros_msgs::srv::ParamSetV2_Request>();
+
+  request->force_set = true;
+  request->param_id = "SIM_GPS_USED";
+  request->value.type = 2;
+  request->value.integer_value = value;
+
+  while (!params_change->wait_for_service(2s)) {
+    if (!rclcpp::ok()) {
+      RCLCPP_ERROR(rclcpp::get_logger("rclcpp"),
+          "Interrupted while waiting for the service. Exiting.");
+      return;
+    }
+    RCLCPP_INFO_STREAM(node->get_logger(),
+        "service " << params_interface->get_topic() << " not available, waiting again...");
+  }
+  auto result = params_change->async_send_request(request);
+}
+
+void
+RoboligoConnectorMavros::set_no_gps_params()
+{
+  auto node = get_node();
+  RCLCPP_INFO(node->get_logger(), "Mavros Connector --> Configuring the autopilot without GPS");
+  set_sim_gps_used(0);         // simulation only: the simulated GPS reports no fix
+  set_has_gps(0);
+  set_ekf2_gps_ctrl(0);
+  set_arm_without_gps(1);
+  set_ekf2_ev_ctrl(11);        // horizontal position + vertical position + yaw
+  set_ekf2_height_ref(3);      // height reference: vision
+  set_ekf2_mag_type(5);        // no magnetometer: yaw from vision
+  set_ekf2_ev_delay(100.0);    // odometry latency (~0.1 s)
+  set_ekf2_ev_noise_mode(1);   // PoseStamped carries no covariance: use EKF2_EVP/EVA_NOISE
+}
+
+void
+RoboligoConnectorMavros::send_gp_origin()
+{
+  auto node = get_node();
+  auto now = node->get_clock()->now();
+  if (origin_attempts_ > 0 && (now - last_origin_time_).seconds() < 1.0) {
+    return;
+  }
+  if (origin_attempts_ >= 10) {
+    if (origin_attempts_ == 10) {
+      RCLCPP_ERROR(node->get_logger(),
+          "The autopilot did not report the global origin sent: check gp_origin.altitude");
+      origin_attempts_++;
+    }
+    return;
+  }
+
+  geographic_msgs::msg::GeoPointStamped msg;
+  msg.header.stamp = now;
+  msg.position.latitude = origin_latitude_;
+  msg.position.longitude = origin_longitude_;
+  msg.position.altitude = origin_altitude_;
+  gp_origin_pub->publish(msg);
+
+  last_origin_time_ = now;
+  origin_attempts_++;
+  RCLCPP_INFO_STREAM(node->get_logger(),
+      "Global origin sent to " << gp_origin_interface->get_topic() << " (" << origin_attempts_ << ")");
 }
 
 } // namespace roboligo
