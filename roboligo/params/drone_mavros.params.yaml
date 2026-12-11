@@ -12,6 +12,11 @@ connector_node:
     mavros:
       plugin: roboligo_connector_mavros/RoboligoConnectorMavros
       init_alt: 0.75
+      use_gps: true           # false: fly without GPS, aided by /mavros/mavros/vision_pose/pose
+      gp_origin:              # EKF2 global origin, only used with use_gps: false
+        latitude: 47.397742
+        longitude: 8.545594
+        altitude: 47.221      # WGS84 ellipsoid [m]
 
 roboligo_node:
   ros__parameters:
