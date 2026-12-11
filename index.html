@@ -159,6 +159,59 @@ Connector Plugins</h1>
 <h2 class="doxsection"><a class="anchor" id="autotoc_md6"></a>
 MAVROS connector (<span class="tt">roboligo_connector_mavros</span>)</h2>
 <p>Sends commands to the autopilot using MAVLink through <a href="https://github.com/mavlink/mavros">MAVROS</a>. MAVROS must be running and connected to the flight controller before launching roboligo.</p>
+<p>Parameters (under the connector name in <span class="tt">connector_node</span>):</p>
+<table class="markdownTable">
+<tr class="markdownTableHead">
+<th class="markdownTableHeadNone">Parameter  </th><th class="markdownTableHeadNone">Type  </th><th class="markdownTableHeadNone">Default  </th><th class="markdownTableHeadNone">Description  </th></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone"><span class="tt">plugin</span>  </td><td class="markdownTableBodyNone">string  </td><td class="markdownTableBodyNone">—  </td><td class="markdownTableBodyNone"><span class="tt">roboligo_connector_mavros/RoboligoConnectorMavros</span>  </td></tr>
+<tr class="markdownTableRowEven">
+<td class="markdownTableBodyNone"><span class="tt">init_alt</span>  </td><td class="markdownTableBodyNone">double  </td><td class="markdownTableBodyNone"><span class="tt">0.5</span>  </td><td class="markdownTableBodyNone">Takeoff altitude in meters above the current position  </td></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone"><span class="tt">verbose</span>  </td><td class="markdownTableBodyNone">bool  </td><td class="markdownTableBodyNone"><span class="tt">false</span>  </td><td class="markdownTableBodyNone">Enables verbose logging of the vehicle status  </td></tr>
+<tr class="markdownTableRowEven">
+<td class="markdownTableBodyNone"><span class="tt">use_gps</span>  </td><td class="markdownTableBodyNone">bool  </td><td class="markdownTableBodyNone"><span class="tt">true</span>  </td><td class="markdownTableBodyNone">With <span class="tt">false</span>, configures PX4 to fly without GPS, aided by external vision, and sets the EKF2 global origin  </td></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone"><span class="tt">gp_origin.latitude</span>  </td><td class="markdownTableBodyNone">double  </td><td class="markdownTableBodyNone"><span class="tt">47.397742</span>  </td><td class="markdownTableBodyNone">Latitude of the EKF2 global origin (only with <span class="tt">use_gps: false</span>)  </td></tr>
+<tr class="markdownTableRowEven">
+<td class="markdownTableBodyNone"><span class="tt">gp_origin.longitude</span>  </td><td class="markdownTableBodyNone">double  </td><td class="markdownTableBodyNone"><span class="tt">8.545594</span>  </td><td class="markdownTableBodyNone">Longitude of the EKF2 global origin (only with <span class="tt">use_gps: false</span>)  </td></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone"><span class="tt">gp_origin.altitude</span>  </td><td class="markdownTableBodyNone">double  </td><td class="markdownTableBodyNone"><span class="tt">47.221</span>  </td><td class="markdownTableBodyNone">Altitude of the EKF2 global origin, in meters above the WGS84 ellipsoid (only with <span class="tt">use_gps: false</span>). It should match the barometer altitude  </td></tr>
+</table>
+<div class="fragment"><div class="line">connector_node:</div>
+<div class="line">  ros__parameters:</div>
+<div class="line">    use_sim_time: true</div>
+<div class="line">    connector_types: [mavros]</div>
+<div class="line">    mavros:</div>
+<div class="line">      plugin: roboligo_connector_mavros/RoboligoConnectorMavros</div>
+<div class="line">      init_alt: 0.75</div>
+<div class="line">      use_gps: false</div>
+<div class="line">      gp_origin:</div>
+<div class="line">        latitude: 47.397742</div>
+<div class="line">        longitude: 8.545594</div>
+<div class="line">        altitude: 47.221</div>
+</div><!-- fragment --><p>Interfaces used by the plugin (MAVROS in the <span class="tt">mavros/mavros</span> namespace):</p>
+<table class="markdownTable">
+<tr class="markdownTableHead">
+<th class="markdownTableHeadNone">Kind  </th><th class="markdownTableHeadNone">Name  </th><th class="markdownTableHeadNone">Type  </th></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone">Service  </td><td class="markdownTableBodyNone"><span class="tt">/mavros/mavros/cmd/arming</span>  </td><td class="markdownTableBodyNone"><span class="tt">mavros_msgs/CommandBool</span>  </td></tr>
+<tr class="markdownTableRowEven">
+<td class="markdownTableBodyNone">Service  </td><td class="markdownTableBodyNone"><span class="tt">/mavros/mavros/set_mode</span>  </td><td class="markdownTableBodyNone"><span class="tt">mavros_msgs/SetMode</span>  </td></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone">Service  </td><td class="markdownTableBodyNone"><span class="tt">/mavros/mavros/param/set</span>  </td><td class="markdownTableBodyNone"><span class="tt">mavros_msgs/ParamSetV2</span>  </td></tr>
+<tr class="markdownTableRowEven">
+<td class="markdownTableBodyNone">Publish (only with <span class="tt">use_gps: false</span>)  </td><td class="markdownTableBodyNone"><span class="tt">/mavros/mavros/global_position/set_gp_origin</span>  </td><td class="markdownTableBodyNone"><span class="tt">geographic_msgs/GeoPointStamped</span>  </td></tr>
+<tr class="markdownTableRowOdd">
+<td class="markdownTableBodyNone">Subscribe (only with <span class="tt">use_gps: false</span>)  </td><td class="markdownTableBodyNone"><span class="tt">/mavros/mavros/global_position/gp_origin</span>  </td><td class="markdownTableBodyNone"><span class="tt">geographic_msgs/GeoPointStamped</span>  </td></tr>
+<tr class="markdownTableRowEven">
+<td class="markdownTableBodyNone">Subscribe (only with <span class="tt">use_gps: false</span>)  </td><td class="markdownTableBodyNone"><span class="tt">/mavros/mavros/vision_pose/pose</span>  </td><td class="markdownTableBodyNone"><span class="tt">geometry_msgs/PoseStamped</span>  </td></tr>
+</table>
+<p>Flying without GPS (<span class="tt">use_gps: false</span>). The external vision pose is not produced by roboligo: another node (for example, a localizer) must publish it on <span class="tt">/mavros/mavros/vision_pose/pose</span>. Then the connector:</p>
+<ol type="1">
+<li>Sets these PX4 parameters through <span class="tt">/mavros/mavros/param/set</span> when the connector is set up: <span class="tt">SYS_HAS_GPS 0</span>, <span class="tt">EKF2_GPS_CTRL 0</span>, <span class="tt">COM_ARM_WO_GPS 1</span>, <span class="tt">EKF2_EV_CTRL 11</span> (horizontal and vertical position and yaw from external vision), <span class="tt">EKF2_HGT_REF 3</span> (vision as height reference), <span class="tt">EKF2_MAG_TYPE 5</span> (no magnetometer), <span class="tt">EKF2_EV_DELAY 100</span> ms, <span class="tt">EKF2_EV_NOISE_MD 1</span> and, in simulation, <span class="tt">SIM_GPS_USED 0</span>. On a real flight controller <span class="tt">SIM_GPS_USED</span> does not exist and PX4 rejects it, with no other effect.</li>
+<li>When the first external vision pose is received, publishes <span class="tt">gp_origin</span> on <span class="tt">/mavros/mavros/global_position/set_gp_origin</span> every second until PX4 reports the same origin on <span class="tt">/mavros/mavros/global_position/gp_origin</span> (at most 10 attempts). Each new origin resets the EKF2, so it is only sent until it is confirmed. Without a global origin PX4 does not allow taking off.</li>
+</ol>
 <h2 class="doxsection"><a class="anchor" id="autotoc_md7"></a>
 PX4 connector (<span class="tt">roboligo_connector_px4</span>)</h2>
 <p>Talks directly to PX4 using its native uORB topics exposed over DDS (<span class="tt">/fmu/in/*</span> and <span class="tt">/fmu/out/*</span>), without MAVLink or MAVROS. The PX4 message definitions (<span class="tt">px4_msgs</span> v1.16.0) are downloaded automatically at build time, so the PX4 firmware should use a matching version.</p>
