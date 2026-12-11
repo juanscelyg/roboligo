@@ -13,6 +13,7 @@ find_package(pluginlib REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(lifecycle_msgs REQUIRED)
 find_package(mavros_msgs REQUIRED)
+find_package(geographic_msgs REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   src/roboligo_connector_mavros/RoboligoConnectorMavros.cpp
@@ -26,6 +27,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   pluginlib::pluginlib
   ${geometry_msgs_TARGETS}
   ${mavros_msgs_TARGETS}
+  ${geographic_msgs_TARGETS}
 )
 
 install(
@@ -65,5 +67,6 @@ ament_export_dependencies(
   geometry_msgs
   lifecycle_msgs
   mavros_msgs
+  geographic_msgs
 )
 ament_package()
