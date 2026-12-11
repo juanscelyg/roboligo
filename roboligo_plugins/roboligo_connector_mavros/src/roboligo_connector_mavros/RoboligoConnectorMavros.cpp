@@ -65,10 +65,15 @@ RoboligoConnectorMavros::on_initialize()
   params_interface = std::make_shared<roboligo::Service>("params",
             "/mavros/mavros/param/set");
 
-  gp_origin_interface = std::make_shared<roboligo::Service>("gp_origin",
+        // Topics
+
+  gp_origin_interface = std::make_shared<roboligo::Output>("gp_origin",
             "/mavros/mavros/global_position/set_gp_origin");
 
-  vision_pose_interface = std::make_shared<roboligo::Service>("vision_pose",
+  gp_origin_status_interface = std::make_shared<roboligo::Input>("gp_origin_status",
+            "/mavros/mavros/global_position/gp_origin");
+
+  vision_pose_interface = std::make_shared<roboligo::Input>("vision_pose",
             "/mavros/mavros/vision_pose/pose");
 
         //services
@@ -101,6 +106,7 @@ RoboligoConnectorMavros::on_initialize()
     vision_pose_sub = node->create_subscription<geometry_msgs::msg::PoseStamped>(
               vision_pose_interface->get_topic(), rclcpp::QoS(10).best_effort(),
               [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr) {
+                vision_pose_interface->set_available(true);
                 if (!vision_received_) {
                   vision_received_ = true;
                   RCLCPP_INFO_STREAM(get_node()->get_logger(),
@@ -109,8 +115,9 @@ RoboligoConnectorMavros::on_initialize()
               });
 
     gp_origin_sub = node->create_subscription<geographic_msgs::msg::GeoPointStamped>(
-              "/mavros/mavros/global_position/gp_origin", rclcpp::QoS(10).best_effort(),
+              gp_origin_status_interface->get_topic(), rclcpp::QoS(10).best_effort(),
               [this](geographic_msgs::msg::GeoPointStamped::ConstSharedPtr msg) {
+                gp_origin_status_interface->set_available(true);
                 if (origin_set_ || origin_attempts_ == 0) {
                   return;
                 }

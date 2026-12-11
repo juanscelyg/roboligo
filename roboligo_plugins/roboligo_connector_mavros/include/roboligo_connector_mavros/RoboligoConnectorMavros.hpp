@@ -34,6 +34,8 @@
 #include "roboligo_common/connector/ConnectorBase.hpp"
 
 #include "roboligo_common/connector/commanders/Service.hpp"
+#include "roboligo_common/connector/commanders/Input.hpp"
+#include "roboligo_common/connector/commanders/Output.hpp"
 
 #include "roboligo_common/types/RobotState.hpp"
 
@@ -291,15 +293,21 @@ public:
 
             /**
             * @var gp_origin_interface
-            * @brief Roboligo interface for setting the global origin of the EKF2.
+            * @brief Roboligo output (topic) for setting the global origin of the EKF2.
             */
-  std::shared_ptr<roboligo::Service> gp_origin_interface;
+  std::shared_ptr<roboligo::Output> gp_origin_interface;
+
+            /**
+            * @var gp_origin_status_interface
+            * @brief Roboligo input (topic) with the global origin reported by the autopilot.
+            */
+  std::shared_ptr<roboligo::Input> gp_origin_status_interface;
 
             /**
             * @var vision_pose_interface
-            * @brief Roboligo interface for the external vision pose sent to the autopilot.
+            * @brief Roboligo input (topic) with the external vision pose sent to the autopilot.
             */
-  std::shared_ptr<roboligo::Service> vision_pose_interface;
+  std::shared_ptr<roboligo::Input> vision_pose_interface;
 
   rclcpp::Client<mavros_msgs::srv::ParamSetV2>::SharedPtr params_change;           ///< ROS 2 service client for changing MAVROS parameters
 
